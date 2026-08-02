@@ -1,0 +1,33 @@
+import { describe, expect, it } from 'vitest';
+import { AnimeExtensionRegistry, createAnimeExtensionRegistry } from '../src/registry/anime.js';
+
+describe('anime extension registry', () => {
+  it('lists every native anime extension with a stable manifest', () => {
+    const registry = createAnimeExtensionRegistry();
+
+    expect(registry.list()).toEqual([
+      expect.objectContaining({ id: 'anizone', source: 'native', isNsfw: false }),
+      expect.objectContaining({ id: 'anikoto', source: 'native', isNsfw: false }),
+      expect.objectContaining({ id: 'anidb', source: 'native', isNsfw: false }),
+      expect.objectContaining({ id: 'anibd', source: 'native', isNsfw: false }),
+      expect.objectContaining({ id: 'animeheaven', source: 'native', isNsfw: false }),
+    ]);
+  });
+
+  it('creates an extension instance by provider id', () => {
+    const registry = createAnimeExtensionRegistry();
+
+    expect(registry.create('anizone')).toBeDefined();
+  });
+
+  it('rejects unknown and duplicate providers', () => {
+    const registry = new AnimeExtensionRegistry();
+    const definition = createAnimeExtensionRegistry().get('anizone');
+
+    expect(definition).toBeDefined();
+    registry.register(definition!);
+
+    expect(() => registry.register(definition!)).toThrow('Anime extension already registered: anizone');
+    expect(() => registry.create('missing')).toThrow('Unknown anime extension: missing');
+  });
+});
