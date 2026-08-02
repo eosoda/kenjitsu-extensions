@@ -15,7 +15,7 @@ describe('anime extension registry', () => {
   });
 
   it('creates an extension instance by provider id', () => {
-    const registry = createAnimeExtensionRegistry();
+    const registry = createAnimeExtensionRegistry({ baseUrls: { anizone: 'https://example.test' } });
 
     expect(registry.create('anizone')).toBeDefined();
   });

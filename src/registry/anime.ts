@@ -25,6 +25,10 @@ export interface AnimeExtensionDefinition {
   create: (options?: ClientConfig) => AnimeParser;
 }
 
+export interface AnimeExtensionRegistryOptions extends ClientConfig {
+  baseUrls?: Partial<Record<'anizone' | 'anikoto' | 'anidb' | 'anibd' | 'animeheaven', string>>;
+}
+
 export class AnimeExtensionRegistry {
   private readonly definitions = new Map<string, AnimeExtensionDefinition>();
 
@@ -65,29 +69,30 @@ const nativeManifest = (id: string, name: string): AnimeExtensionManifest => ({
   capabilities: animeExtensionCapabilities,
 });
 
-export const createAnimeExtensionRegistry = (options: ClientConfig = {}): AnimeExtensionRegistry => {
+export const createAnimeExtensionRegistry = (options: AnimeExtensionRegistryOptions = {}): AnimeExtensionRegistry => {
+  const { baseUrls, ...clientOptions } = options;
   const registry = new AnimeExtensionRegistry();
 
   registry
     .register({
       manifest: nativeManifest('anizone', 'AniZone'),
-      create: instanceOptions => new Anizone(undefined, { ...options, ...instanceOptions }),
+      create: instanceOptions => new Anizone(baseUrls?.anizone, { ...clientOptions, ...instanceOptions }),
     })
     .register({
       manifest: nativeManifest('anikoto', 'AniKoto'),
-      create: instanceOptions => new Anikoto(undefined, { ...options, ...instanceOptions }),
+      create: instanceOptions => new Anikoto(baseUrls?.anikoto, { ...clientOptions, ...instanceOptions }),
     })
     .register({
       manifest: nativeManifest('anidb', 'AniDB'),
-      create: instanceOptions => new AniDB(undefined, { ...options, ...instanceOptions }),
+      create: instanceOptions => new AniDB(baseUrls?.anidb, { ...clientOptions, ...instanceOptions }),
     })
     .register({
       manifest: nativeManifest('anibd', 'AniBD'),
-      create: instanceOptions => new AniBD(undefined, { ...options, ...instanceOptions }),
+      create: instanceOptions => new AniBD(baseUrls?.anibd, { ...clientOptions, ...instanceOptions }),
     })
     .register({
       manifest: nativeManifest('animeheaven', 'AnimeHeaven'),
-      create: instanceOptions => new AnimeHeaven(undefined, { ...options, ...instanceOptions }),
+      create: instanceOptions => new AnimeHeaven(baseUrls?.animeheaven, { ...clientOptions, ...instanceOptions }),
     });
 
   return registry;

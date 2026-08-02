@@ -16,6 +16,7 @@ export {
   type AnimeExtensionCapability,
   type AnimeExtensionDefinition,
   type AnimeExtensionManifest,
+  type AnimeExtensionRegistryOptions,
 } from './registry/anime.js';
 export { AnimeParser } from './models/animeparser.js';
 
