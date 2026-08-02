@@ -117,6 +117,8 @@ const qualityOf = (url: string): string | undefined => {
   return match?.[1];
 };
 
+const isMediaUrl = (url: string): boolean => /(?:m3u8|mp4|mpd)(?:$|[?#&])/i.test(url);
+
 const sourceFromUrl = (url: string) => ({
   url,
   isM3u8: /\.m3u8(?:$|[?#])/i.test(url),
@@ -197,29 +199,22 @@ export class PortedAnimeParser extends AnimeParser {
       const payload = decodePayload(episodeId) ?? { url: episodeId };
       const pageUrl = absoluteUrl(payload.page ?? payload.url, this.baseUrl) ?? this.baseUrl;
       let targetUrl = absoluteUrl(payload.url, this.baseUrl);
+      let sources: ReturnType<typeof sourceFromUrl>[] = [];
 
       if (this.config.family === 'dooplay' && payload.post && payload.nume) {
-        const form = new URLSearchParams({
-          action: 'doo_player_ajax',
-          post: payload.post,
-          nume: payload.nume,
-          type: payload.type ?? 'movie',
-        });
-        const playerResponse = await this.client.fetch(`${this.baseUrl}/wp-admin/admin-ajax.php`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/x-www-form-urlencoded', Referer: pageUrl },
-          body: form.toString(),
-        });
-        if (playerResponse.ok) {
-          const playerText = await playerResponse.text();
-          targetUrl = this.extractEmbedUrl(playerText) ?? targetUrl;
-        }
+        const embedUrl = await this.fetchDooPlayEmbed(payload.post, payload.nume, payload.type, pageUrl);
+        targetUrl = embedUrl ?? targetUrl;
       }
 
       if (!targetUrl) return { headers: { Referer: pageUrl }, data: null, error: 'Episode URL not found', status: 404 };
 
       const visited = new Set<string>();
-      const sources = await this.resolveMedia(targetUrl, pageUrl, visited, 0);
+      if (this.config.family === 'dooplay' && !(payload.post && payload.nume)) {
+        sources = await this.resolveDooPlayPage(targetUrl, pageUrl, visited);
+      }
+      if (!sources.length) {
+        sources = await this.resolveMedia(targetUrl, pageUrl, visited, 0);
+      }
       const distinctSources = unique(sources, source => source.url ?? '');
       if (!distinctSources.length) {
         return { headers: { Referer: pageUrl }, data: null, error: 'No valid sources found', status: 404 };
@@ -344,6 +339,7 @@ export class PortedAnimeParser extends AnimeParser {
       '.episodios li',
       '.episodes a',
       'a[href*="episodio"]',
+      '.episode-card',
       'a[href*="episode"]',
       'li[data-nume]',
     ];
@@ -360,7 +356,7 @@ export class PortedAnimeParser extends AnimeParser {
         const looksLikeEpisode =
           number !== null ||
           Boolean(post && nume) ||
-          /(?:epis[oó]dio|episode|ep(?:isode)?[-_/])/i.test(href ?? '');
+          /(?:epis[oó]dio|episode)(?:[-_/][^/]*\d|\s+\d)/i.test(href ?? '');
         if (!looksLikeEpisode) return;
 
         const payload: EpisodePayload = {
@@ -386,11 +382,60 @@ export class PortedAnimeParser extends AnimeParser {
     return match?.[2] ?? decoded.match(EMBED_URL)?.[0] ?? null;
   }
 
+  private async fetchDooPlayEmbed(post: string, nume: string, type = 'movie', referer = this.baseUrl): Promise<string | null> {
+    const apiResponse = await this.client.fetch(`${this.baseUrl}/wp-json/dooplayer/v2/${post}/${type}/${nume}`, {
+      method: 'GET',
+      headers: { Referer: referer },
+    });
+    if (apiResponse.ok) {
+      const embedUrl = this.extractEmbedUrl(await apiResponse.text());
+      if (embedUrl) return embedUrl;
+    }
+
+    const form = new URLSearchParams({ action: 'doo_player_ajax', post, nume, type });
+    const playerResponse = await this.client.fetch(`${this.baseUrl}/wp-admin/admin-ajax.php`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', Referer: referer },
+      body: form.toString(),
+    });
+    return playerResponse.ok ? this.extractEmbedUrl(await playerResponse.text()) : null;
+  }
+
+  private async resolveDooPlayPage(url: string, referer: string, visited: Set<string>): Promise<ReturnType<typeof sourceFromUrl>[]> {
+    const response = await this.client.fetch(url, { method: 'GET', headers: { Referer: referer } });
+    if (!response.ok) return [];
+    const html = await response.text();
+    const $ = cheerio.load(html);
+    const players = $('ul#playeroptionsul li[data-post][data-nume]');
+    const results: ReturnType<typeof sourceFromUrl>[] = [];
+
+    for (const element of players.toArray()) {
+      const player = $(element);
+      const embedUrl = await this.fetchDooPlayEmbed(
+        player.attr('data-post')!,
+        player.attr('data-nume')!,
+        player.attr('data-type') || 'movie',
+        url,
+      );
+      if (embedUrl) results.push(...(await this.resolveMedia(embedUrl, url, visited, 0)));
+    }
+
+    const placeholders = $('.player-placeholder[data-src]')
+      .map((_, element) => $(element).attr('data-src'))
+      .get()
+      .map(value => absoluteUrl(value, url))
+      .filter((value): value is string => Boolean(value));
+    for (const placeholder of placeholders.slice(0, 3)) {
+      results.push(...(await this.resolveMedia(placeholder, url, visited, 0)));
+    }
+    return results;
+  }
+
   private async resolveMedia(url: string, referer: string, visited: Set<string>, depth: number): Promise<ReturnType<typeof sourceFromUrl>[]> {
     if (depth > 2 || visited.has(url)) return [];
     visited.add(url);
 
-    if (/\.(?:m3u8|mp4|mpd)(?:$|[?#])/i.test(url)) return [sourceFromUrl(url)];
+    if (isMediaUrl(url)) return [sourceFromUrl(url)];
 
     const response = await this.client.fetch(url, {
       method: 'GET',
@@ -408,6 +453,18 @@ export class PortedAnimeParser extends AnimeParser {
       .get()
       .map(value => absoluteUrl(value, url))
       .filter((value): value is string => Boolean(value));
+    for (const encodedFrame of $('[value]').map((_, element) => $(element).attr('value')).get()) {
+      try {
+        const decoded = Buffer.from(encodedFrame, 'base64').toString('utf8');
+        const embeddedUrl = decoded.match(EMBED_URL)?.[0];
+        if (embeddedUrl) {
+          const resolved = absoluteUrl(embeddedUrl, url);
+          if (resolved) frames.push(resolved);
+        }
+      } catch {
+        // Not every value attribute is base64 encoded media markup.
+      }
+    }
     const nested = await Promise.all(frames.slice(0, 3).map(frame => this.resolveMedia(frame, url, visited, depth + 1)));
     return nested.flat();
   }
