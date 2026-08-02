@@ -13,7 +13,7 @@ describe('anime extension registry', () => {
       expect.objectContaining({ id: 'anibd', source: 'native', isNsfw: false }),
       expect.objectContaining({ id: 'animeheaven', source: 'native', isNsfw: false }),
     ]);
-    expect(manifests.filter(manifest => manifest.source === 'ported')).toHaveLength(16);
+    expect(manifests.filter(manifest => manifest.source === 'ported')).toHaveLength(24);
     expect(manifests.find(manifest => manifest.id === 'animeplay')).toEqual(
       expect.objectContaining({ source: 'ported', isNsfw: false, language: 'pt-BR' }),
     );
