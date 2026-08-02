@@ -2,22 +2,28 @@ import { describe, expect, it } from 'vitest';
 import { AnimeExtensionRegistry, createAnimeExtensionRegistry } from '../src/registry/anime.js';
 
 describe('anime extension registry', () => {
-  it('lists every native anime extension with a stable manifest', () => {
+  it('lists all native and ported anime extensions with stable manifests', () => {
     const registry = createAnimeExtensionRegistry();
+    const manifests = registry.list();
 
-    expect(registry.list()).toEqual([
+    expect(manifests.filter(manifest => manifest.source === 'native')).toEqual([
       expect.objectContaining({ id: 'anizone', source: 'native', isNsfw: false }),
       expect.objectContaining({ id: 'anikoto', source: 'native', isNsfw: false }),
       expect.objectContaining({ id: 'anidb', source: 'native', isNsfw: false }),
       expect.objectContaining({ id: 'anibd', source: 'native', isNsfw: false }),
       expect.objectContaining({ id: 'animeheaven', source: 'native', isNsfw: false }),
     ]);
+    expect(manifests.filter(manifest => manifest.source === 'ported')).toHaveLength(8);
+    expect(manifests.find(manifest => manifest.id === 'animeplay')).toEqual(
+      expect.objectContaining({ source: 'ported', isNsfw: false, language: 'pt-BR' }),
+    );
   });
 
   it('creates an extension instance by provider id', () => {
     const registry = createAnimeExtensionRegistry({ baseUrls: { anizone: 'https://example.test' } });
 
     expect(registry.create('anizone')).toBeDefined();
+    expect(registry.create('animefire')).toBeDefined();
   });
 
   it('rejects unknown and duplicate providers', () => {

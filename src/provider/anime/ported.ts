@@ -1,0 +1,432 @@
+import * as cheerio from 'cheerio';
+import type { ClientConfig } from '../../models/base.js';
+import { AnimeParser } from '../../models/animeparser.js';
+import type {
+  IAnimeInfoResponse,
+  IBaseAnime,
+  IBaseAnimeInfo,
+  IBaseAnimeEpisodes,
+} from '../../types/anime.js';
+import type {
+  IBase,
+  IBaseEpisodes,
+  IBaseMediaInfo,
+  IResponse,
+  ISourceBaseResponse,
+  IVideoSource,
+} from '../../types/base.js';
+
+export type PortedAnimeFamily = 'animestream' | 'dooplay' | 'html';
+
+export interface PortedAnimeConfig {
+  id: string;
+  name: string;
+  baseUrl: string;
+  family: PortedAnimeFamily;
+  isNsfw?: boolean;
+  searchPaths?: readonly ((query: string) => string)[];
+  searchSelectors?: readonly string[];
+  episodeSelectors?: readonly string[];
+  titleSelectors?: readonly string[];
+}
+
+interface EpisodePayload {
+  url?: string;
+  page?: string;
+  number?: number;
+  title?: string;
+  post?: string;
+  type?: string;
+  nume?: string;
+}
+
+const VIDEO_URL = /https?:\/\/[^\s"'\\<>]+?(?:m3u8|mp4|mpd)(?:\?[^\s"'\\<>]*)?/gi;
+const EMBED_URL = /https?:\/\/[^\s"'\\<>]+/gi;
+const EXCLUDED_PATH = /(?:\/wp-json|\/wp-admin|\/feed|\/tag\/|\/genre|\/genero|\/categoria|\/page\/\d|\/login|\/register|\/contato|\/sobre|\/terms|\/privacy)/i;
+
+type CheerioRoot = cheerio.CheerioAPI | cheerio.Cheerio<any>;
+
+const selectFrom = (root: CheerioRoot, selector: string): cheerio.Cheerio<any> =>
+  typeof root === 'function' ? root(selector) : root.find(selector);
+
+const textOf = (root: CheerioRoot, selectors: readonly string[]): string | null => {
+  for (const selector of selectors) {
+    const value = selectFrom(root, selector).first().text().trim();
+    if (value) return value;
+  }
+  return null;
+};
+
+const attributeOf = (root: CheerioRoot, selectors: readonly string[], attributes: readonly string[]): string | null => {
+  for (const selector of selectors) {
+    const element = selectFrom(root, selector).first();
+    for (const attribute of attributes) {
+      const value = element.attr(attribute)?.trim();
+      if (value) return value;
+    }
+  }
+  return null;
+};
+
+const absoluteUrl = (value: string | undefined, baseUrl: string): string | null => {
+  if (!value) return null;
+  const normalized = value.trim().replace(/\\\//g, '/');
+  if (!normalized || normalized.startsWith('#') || /^(?:javascript|mailto|tel):/i.test(normalized)) return null;
+  try {
+    return new URL(normalized, baseUrl).toString();
+  } catch {
+    return null;
+  }
+};
+
+const normalizePath = (value: string, baseUrl: string): string => {
+  const url = absoluteUrl(value, baseUrl);
+  if (!url) return value;
+  const parsed = new URL(url);
+  return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+};
+
+const slug = (value: string): string =>
+  value
+    .trim()
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s-]/gu, '')
+    .replace(/[\s_-]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+
+const encodePayload = (payload: EpisodePayload): string =>
+  Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+
+const decodePayload = (value: string): EpisodePayload | null => {
+  try {
+    return JSON.parse(Buffer.from(value, 'base64url').toString('utf8')) as EpisodePayload;
+  } catch {
+    return null;
+  }
+};
+
+const parseNumber = (value: string): number | null => {
+  const match = value.match(/(?:epis[oó]dio|episode|ep\.?|x)\s*[-.:#]?\s*(\d+(?:\.\d+)?)/i) ?? value.match(/\b(\d+(?:\.\d+)?)\b/);
+  if (!match) return null;
+  const number = Number(match[1]);
+  return Number.isFinite(number) ? number : null;
+};
+
+const qualityOf = (url: string): string | undefined => {
+  const match = url.match(/(\d{3,4}p)/i);
+  return match?.[1];
+};
+
+const sourceFromUrl = (url: string) => ({
+  url,
+  isM3u8: /\.m3u8(?:$|[?#])/i.test(url),
+  type: /\.m3u8(?:$|[?#])/i.test(url) ? 'hls' : /\.mpd(?:$|[?#])/i.test(url) ? 'dash' : 'mp4',
+  quality: qualityOf(url),
+});
+
+const unique = <T>(items: T[], key: (item: T) => string): T[] => {
+  const seen = new Set<string>();
+  return items.filter(item => {
+    const value = key(item);
+    if (!value || seen.has(value)) return false;
+    seen.add(value);
+    return true;
+  });
+};
+
+/**
+ * HTML adapter for the AnYomi Portuguese source modules.
+ *
+ * The upstream project is Kotlin/Android. This adapter keeps the source
+ * boundary in TypeScript and intentionally stores only opaque episode
+ * descriptors; resolved media URLs are fetched on demand and never returned
+ * as persistent catalog data.
+ */
+export class PortedAnimeParser extends AnimeParser {
+  private readonly config: PortedAnimeConfig;
+
+  constructor(config: PortedAnimeConfig, baseUrl = config.baseUrl, options: ClientConfig = {}) {
+    super(baseUrl, options);
+    this.config = { ...config, baseUrl };
+    this.baseUrl = baseUrl;
+  }
+
+  override async search(query: string): Promise<IResponse<IBase[] | []>> {
+    if (!query.trim()) return { data: [], error: this.formatHttpError(400), status: 400 };
+
+    try {
+      for (const path of this.searchPaths(query)) {
+        const response = await this.client.fetch(path, { method: 'GET' });
+        if (!response.ok) continue;
+        const items = this.parseSearch(await response.text());
+        if (items.length) return { data: items };
+      }
+      return { data: [], error: 'No results found', status: 404 };
+    } catch (error) {
+      return { data: [], error: error instanceof Error ? error.message : 'Unknown error', status: 500 };
+    }
+  }
+
+  override async fetchAnimeInfo(id: string): Promise<IAnimeInfoResponse<IBaseMediaInfo | null>> {
+    if (!id) return { data: null, providerEpisodes: [], error: this.formatHttpError(400), status: 400 };
+
+    try {
+      const url = absoluteUrl(id, this.baseUrl);
+      if (!url) return { data: null, providerEpisodes: [], error: 'Invalid anime id', status: 400 };
+      const response = await this.client.fetch(url, { method: 'GET' });
+      if (!response.ok) {
+        return { data: null, providerEpisodes: [], error: response.statusText, status: response.status };
+      }
+      return this.parseInfo(await response.text(), url);
+    } catch (error) {
+      return {
+        data: null,
+        providerEpisodes: [],
+        error: error instanceof Error ? error.message : 'Unknown error',
+        status: 500,
+      };
+    }
+  }
+
+  override async fetchSources(episodeId: string): Promise<ISourceBaseResponse<IVideoSource | null>> {
+    if (!episodeId) {
+      return { headers: { Referer: null }, data: null, error: 'Missing required params: episodeId', status: 400 };
+    }
+
+    try {
+      const payload = decodePayload(episodeId) ?? { url: episodeId };
+      const pageUrl = absoluteUrl(payload.page ?? payload.url, this.baseUrl) ?? this.baseUrl;
+      let targetUrl = absoluteUrl(payload.url, this.baseUrl);
+
+      if (this.config.family === 'dooplay' && payload.post && payload.nume) {
+        const form = new URLSearchParams({
+          action: 'doo_player_ajax',
+          post: payload.post,
+          nume: payload.nume,
+          type: payload.type ?? 'movie',
+        });
+        const playerResponse = await this.client.fetch(`${this.baseUrl}/wp-admin/admin-ajax.php`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded', Referer: pageUrl },
+          body: form.toString(),
+        });
+        if (playerResponse.ok) {
+          const playerText = await playerResponse.text();
+          targetUrl = this.extractEmbedUrl(playerText) ?? targetUrl;
+        }
+      }
+
+      if (!targetUrl) return { headers: { Referer: pageUrl }, data: null, error: 'Episode URL not found', status: 404 };
+
+      const visited = new Set<string>();
+      const sources = await this.resolveMedia(targetUrl, pageUrl, visited, 0);
+      const distinctSources = unique(sources, source => source.url ?? '');
+      if (!distinctSources.length) {
+        return { headers: { Referer: pageUrl }, data: null, error: 'No valid sources found', status: 404 };
+      }
+
+      return { headers: { Referer: pageUrl }, data: { sources: distinctSources } };
+    } catch (error) {
+      return {
+        headers: { Referer: null },
+        data: null,
+        error: error instanceof Error ? error.message : 'Unknown error',
+        status: 500,
+      };
+    }
+  }
+
+  private searchPaths(query: string): string[] {
+    if (this.config.searchPaths) {
+      return this.config.searchPaths.map(path => absoluteUrl(path(query), this.baseUrl)).filter((path): path is string => Boolean(path));
+    }
+
+    const encoded = encodeURIComponent(query.trim());
+    const searchSlug = slug(query);
+    switch (this.config.family) {
+      case 'animestream':
+        return [`${this.baseUrl}/search?keyword=${encoded}`, `${this.baseUrl}/?s=${encoded}`];
+      case 'dooplay':
+        return [`${this.baseUrl}/?s=${encoded}`, `${this.baseUrl}/search/${searchSlug}`];
+      default:
+        return [`${this.baseUrl}/?s=${encoded}`, `${this.baseUrl}/search?q=${encoded}`, `${this.baseUrl}/buscar?keyword=${encoded}`];
+    }
+  }
+
+  private parseSearch(html: string): IBase[] {
+    const $ = cheerio.load(html);
+    const selectors = this.config.searchSelectors ?? [
+      '.result-item',
+      '.item',
+      'article',
+      '.anime-card',
+      '.anime-item',
+      'a[href]',
+    ];
+    const results: IBase[] = [];
+    const baseOrigin = new URL(this.baseUrl).origin;
+
+    for (const selector of selectors) {
+      $(selector).each((_, element) => {
+        const root = $(element);
+        const anchor = root.is('a[href]') ? root : root.find('a[href]').first();
+        const href = anchor.attr('href');
+        const url = absoluteUrl(href, this.baseUrl);
+        if (!url || new URL(url).origin !== baseOrigin || EXCLUDED_PATH.test(new URL(url).pathname)) return;
+
+        const title =
+          textOf(root, ['h1', 'h2', 'h3', 'h4', '.title', '.name', '.animeTitle', '.tt']) ??
+          anchor.attr('title')?.trim() ??
+          anchor.text().trim();
+        if (!title || title.length < 2) return;
+
+        const poster = attributeOf(root, ['img'], ['data-src', 'data-lazy-src', 'data-original', 'src']);
+        results.push({ id: normalizePath(url, this.baseUrl), name: title, romaji: title, posterImage: absoluteUrl(poster ?? undefined, url) });
+      });
+      if (results.length >= 20) break;
+    }
+
+    return unique(results, item => String(item.id));
+  }
+
+  private parseInfo(html: string, pageUrl: string): IAnimeInfoResponse<IBaseAnimeInfo | null> {
+    const $ = cheerio.load(html);
+    const title = textOf($, this.config.titleSelectors ?? [
+      'h1',
+      '.sheader .data > h1',
+      '.div_anime_names h1',
+      '.rl_nome_anime',
+      '.infotitle',
+      'meta[property="og:title"]',
+    ]) ?? new URL(pageUrl).pathname.split('/').filter(Boolean).at(-1) ?? this.config.name;
+    const poster = attributeOf($, [
+      '.sheader .poster img',
+      '.divDivAnimeInfo .sub_animepage_img img',
+      '.poster img',
+      '.infoimg img',
+      'meta[property="og:image"]',
+    ], ['data-src', 'data-lazy-src', 'data-original', 'src', 'content']);
+    const synopsis = textOf($, ['.sinopse', '.divSinopse', '.infodes', '#info .wp-content', '.description', 'meta[property="og:description"]']);
+    const genres = unique(
+      [
+        ...$('.sgeneros a, .spanGeneros, .genre a, .genres a, .infotags a, .rl_anime_meta a').map((_, element) => $(element).text().trim()).get(),
+      ].filter(Boolean),
+      value => value,
+    );
+    const status = textOf($, ['.status', '.playon', '.animeInfo:contains(Status)', '.rl_anime_meta:contains(Status)']);
+    const year = textOf($, ['.year', '.infoyear', '.animeInfo:contains(Ano)']);
+    const episodes = this.parseEpisodes($, pageUrl);
+    const info: IBaseAnimeInfo = {
+      id: normalizePath(pageUrl, this.baseUrl),
+      name: title,
+      romaji: title,
+      type: textOf($, ['.type', '.animeInfo:contains(Tipo)']) ?? 'TV',
+      releaseDate: year,
+      synopsis,
+      posterImage: absoluteUrl(poster ?? undefined, pageUrl),
+      genres,
+      status,
+      totalEpisodes: episodes.length || null,
+    };
+
+    if (!episodes.length) {
+      return { data: info, providerEpisodes: [] };
+    }
+    return { data: info, providerEpisodes: episodes };
+  }
+
+  private parseEpisodes($: cheerio.CheerioAPI, pageUrl: string): IBaseAnimeEpisodes[] {
+    const selectors = this.config.episodeSelectors ?? [
+      'div.div_video_list > a',
+      'div.item_ep > a',
+      '.rl_anime_episodios article',
+      'div.eplister li',
+      '.episodios li',
+      '.episodes a',
+      'a[href*="episodio"]',
+      'a[href*="episode"]',
+      'li[data-nume]',
+    ];
+    const episodes: IBaseAnimeEpisodes[] = [];
+    for (const selector of selectors) {
+      $(selector).each((_, element) => {
+        const root = $(element);
+        const anchor = root.is('a[href]') ? root : root.find('a[href]').first();
+        const href = anchor.attr('href') ?? root.attr('data-url') ?? root.attr('data-href');
+        const number = parseNumber(`${root.text()} ${href ?? ''} ${root.attr('data-nume') ?? ''}`);
+        const title = root.find('.title, .episodiotitle, h3, h4').first().text().trim() || root.text().trim() || null;
+        const post = root.attr('data-post');
+        const nume = root.attr('data-nume');
+        if (number === null && !href && !post) return;
+
+        const payload: EpisodePayload = {
+          url: href ? absoluteUrl(href, pageUrl) ?? undefined : undefined,
+          page: pageUrl,
+          number: number ?? undefined,
+          title: title ?? undefined,
+          post: post || undefined,
+          type: root.attr('data-type') || undefined,
+          nume: nume || undefined,
+        };
+        const episodeId = encodePayload(payload);
+        episodes.push({ episodeId, episodeNumber: number, title, hasSub: true, hasDub: /dub/i.test(root.text()) });
+      });
+      if (episodes.length >= 1 && (this.config.episodeSelectors || episodes.length >= 100)) break;
+    }
+    return unique(episodes.sort((a, b) => (a.episodeNumber ?? 0) - (b.episodeNumber ?? 0)), episode => episode.episodeId ?? '');
+  }
+
+  private extractEmbedUrl(text: string): string | null {
+    const decoded = text.replace(/\\u002F/g, '/').replace(/\\\//g, '/');
+    const match = decoded.match(/(?:embed_url|embed|iframe|file|src)["'\s:=]+(["']?)(https?:\/\/[^"'\s,}]+)\1/i);
+    return match?.[2] ?? decoded.match(EMBED_URL)?.[0] ?? null;
+  }
+
+  private async resolveMedia(url: string, referer: string, visited: Set<string>, depth: number): Promise<ReturnType<typeof sourceFromUrl>[]> {
+    if (depth > 2 || visited.has(url)) return [];
+    visited.add(url);
+
+    if (/\.(?:m3u8|mp4|mpd)(?:$|[?#])/i.test(url)) return [sourceFromUrl(url)];
+
+    const response = await this.client.fetch(url, {
+      method: 'GET',
+      headers: { Referer: referer, Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8' },
+    });
+    if (!response.ok) return [];
+    const html = await response.text();
+    const $ = cheerio.load(html);
+    const directUrls = this.extractVideoUrls(html, $).map(value => absoluteUrl(value, url)).filter((value): value is string => Boolean(value));
+    const sources = directUrls.map(sourceFromUrl);
+    if (sources.length) return sources;
+
+    const frames = $('iframe[src], video[src], video source[src], embed[src]')
+      .map((_, element) => $(element).attr('src'))
+      .get()
+      .map(value => absoluteUrl(value, url))
+      .filter((value): value is string => Boolean(value));
+    const nested = await Promise.all(frames.slice(0, 3).map(frame => this.resolveMedia(frame, url, visited, depth + 1)));
+    return nested.flat();
+  }
+
+  private extractVideoUrls(html: string, $: cheerio.CheerioAPI): string[] {
+    const values: string[] = [];
+    $('video source[src], video[src], source[src], a[href], [data-video-src], [data-src]').each((_, element) => {
+      const node = $(element);
+      values.push(node.attr('src') ?? node.attr('href') ?? node.attr('data-video-src') ?? node.attr('data-src') ?? '');
+    });
+    values.push(...(html.match(VIDEO_URL) ?? []));
+
+    const decoded = html
+      .replace(/\\\//g, '/')
+      .replace(/\\u002F/gi, '/')
+      .replace(/&amp;/g, '&');
+    values.push(...(decoded.match(VIDEO_URL) ?? []));
+
+    return unique(
+      values
+        .map(value => value.replace(/^['"]|['"]$/g, '').trim())
+        .filter(value => /(?:m3u8|mp4|mpd)/i.test(value)),
+      value => value,
+    );
+  }
+}

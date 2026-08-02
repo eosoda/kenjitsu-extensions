@@ -5,6 +5,8 @@ import { AniDB } from '../provider/anime/anidb.js';
 import { Anikoto } from '../provider/anime/anikoto.js';
 import { Anizone } from '../provider/anime/anizone.js';
 import { AnimeHeaven } from '../provider/anime/animeheaven.js';
+import { PortedAnimeParser } from '../provider/anime/ported.js';
+import { portedAnimeConfigs } from '../provider/anime/ported-configs/index.js';
 
 export const animeExtensionCapabilities = ['search', 'info', 'episodes', 'sources'] as const;
 
@@ -18,6 +20,11 @@ export interface AnimeExtensionManifest {
   isNsfw: boolean;
   source: 'native' | 'ported';
   capabilities: readonly AnimeExtensionCapability[];
+  upstream?: {
+    repository: string;
+    module: string;
+    license: string;
+  };
 }
 
 export interface AnimeExtensionDefinition {
@@ -26,7 +33,7 @@ export interface AnimeExtensionDefinition {
 }
 
 export interface AnimeExtensionRegistryOptions extends ClientConfig {
-  baseUrls?: Partial<Record<'anizone' | 'anikoto' | 'anidb' | 'anibd' | 'animeheaven', string>>;
+  baseUrls?: Record<string, string | undefined>;
 }
 
 export class AnimeExtensionRegistry {
@@ -69,6 +76,21 @@ const nativeManifest = (id: string, name: string): AnimeExtensionManifest => ({
   capabilities: animeExtensionCapabilities,
 });
 
+const portedManifest = (id: string, name: string, isNsfw: boolean): AnimeExtensionManifest => ({
+  id,
+  name,
+  language: 'pt-BR',
+  version: 'extensions-source-port-2026-08-02',
+  isNsfw,
+  source: 'ported',
+  capabilities: animeExtensionCapabilities,
+  upstream: {
+    repository: 'https://github.com/middlegear/extensions-source',
+    module: `src/pt/${id}`,
+    license: 'Apache-2.0',
+  },
+});
+
 export const createAnimeExtensionRegistry = (options: AnimeExtensionRegistryOptions = {}): AnimeExtensionRegistry => {
   const { baseUrls, ...clientOptions } = options;
   const registry = new AnimeExtensionRegistry();
@@ -94,6 +116,17 @@ export const createAnimeExtensionRegistry = (options: AnimeExtensionRegistryOpti
       manifest: nativeManifest('animeheaven', 'AnimeHeaven'),
       create: instanceOptions => new AnimeHeaven(baseUrls?.animeheaven, { ...clientOptions, ...instanceOptions }),
     });
+
+  for (const config of portedAnimeConfigs) {
+    registry.register({
+      manifest: portedManifest(config.id, config.name, config.isNsfw ?? false),
+      create: instanceOptions =>
+        new PortedAnimeParser(config, baseUrls?.[config.id] ?? config.baseUrl, {
+          ...clientOptions,
+          ...instanceOptions,
+        }),
+    });
+  }
 
   return registry;
 };
