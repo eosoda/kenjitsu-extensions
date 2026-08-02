@@ -71,7 +71,7 @@ const attributeOf = (root: CheerioRoot, selectors: readonly string[], attributes
 const absoluteUrl = (value: string | undefined, baseUrl: string): string | null => {
   if (!value) return null;
   const normalized = value.trim().replace(/\\\//g, '/');
-  if (!normalized || normalized.startsWith('#') || /^(?:javascript|mailto|tel):/i.test(normalized)) return null;
+  if (!normalized || normalized.startsWith('#') || /^(?:data|javascript|mailto|tel):/i.test(normalized)) return null;
   try {
     return new URL(normalized, baseUrl).toString();
   } catch {
@@ -357,7 +357,11 @@ export class PortedAnimeParser extends AnimeParser {
         const title = root.find('.title, .episodiotitle, h3, h4').first().text().trim() || root.text().trim() || null;
         const post = root.attr('data-post');
         const nume = root.attr('data-nume');
-        if (number === null && !href && !post) return;
+        const looksLikeEpisode =
+          number !== null ||
+          Boolean(post && nume) ||
+          /(?:epis[oó]dio|episode|ep(?:isode)?[-_/])/i.test(href ?? '');
+        if (!looksLikeEpisode) return;
 
         const payload: EpisodePayload = {
           url: href ? absoluteUrl(href, pageUrl) ?? undefined : undefined,
