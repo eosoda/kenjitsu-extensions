@@ -707,11 +707,15 @@ export class PortedAnimeParser extends AnimeParser {
     });
     values.push(...(html.match(VIDEO_URL) ?? []));
 
-    const decoded = html
-      .replace(/\\\//g, '/')
-      .replace(/\\u002F/gi, '/')
-      .replace(/\\u([0-9a-f]{4})/gi, (_, code: string) => String.fromCharCode(Number.parseInt(code, 16)))
-      .replace(/&amp;/g, '&');
+    let decoded = html;
+    for (let round = 0; round < 2; round += 1) {
+      decoded = decoded
+        .replace(/\\\\u([0-9a-f]{4})/gi, (_, code: string) => String.fromCharCode(Number.parseInt(code, 16)))
+        .replace(/\\u([0-9a-f]{4})/gi, (_, code: string) => String.fromCharCode(Number.parseInt(code, 16)))
+        .replace(/\\\\\//g, '/')
+        .replace(/\\\//g, '/');
+    }
+    decoded = decoded.replace(/&amp;/g, '&');
     values.push(...(decoded.match(VIDEO_URL) ?? []));
 
     return unique(
