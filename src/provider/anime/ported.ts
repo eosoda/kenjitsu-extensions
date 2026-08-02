@@ -452,6 +452,9 @@ export class PortedAnimeParser extends AnimeParser {
 
     if (isMediaUrl(url)) return [sourceFromUrl(url)];
 
+    if (/blogger\.com/i.test(url)) {
+      return this.resolveBloggerSource(url, referer);
+    }
     if (this.config.sourceExtractor === 'anikyuu' && /(byselapuix\.com|strmup\.to|filemoon)/i.test(url)) {
       return this.resolveAnikyuuSource(url, referer);
     }
@@ -582,6 +585,46 @@ export class PortedAnimeParser extends AnimeParser {
     return urls.map(sourceFromUrl).filter(source => isMediaUrl(source.url));
   }
 
+  private async resolveBloggerSource(url: string, referer: string): Promise<ReturnType<typeof sourceFromUrl>[]> {
+    const response = await this.client.fetch(url, { method: 'GET', headers: { Referer: referer } });
+    if (!response.ok) return [];
+    const body = await response.text();
+    const direct = this.extractVideoUrls(body, cheerio.load(body));
+    if (direct.length) return direct.map(sourceFromUrl);
+
+    const token = new URL(url).searchParams.get('token');
+    const fSid = body.match(/FdrFJe\\?":\\?"([^"\\]+)/i)?.[1];
+    const build = body.match(/cfb2h\\?":\\?"([^"\\]+)/i)?.[1];
+    if (!token || !fSid || !build) return [];
+
+    const reqid = Math.floor(Date.now() / 1000) % 86400;
+    const rpcUrl = new URL('https://www.blogger.com/_/BloggerVideoPlayerUi/data/batchexecute');
+    rpcUrl.search = new URLSearchParams({
+      rpcids: 'WcwnYd',
+      'source-path': '/video.g',
+      'f.sid': fSid,
+      bl: build,
+      hl: 'en-US',
+      _reqid: String(reqid),
+      rt: 'c',
+    }).toString();
+    const rpcBody = new URLSearchParams({
+      'f.req': JSON.stringify([[['WcwnYd', JSON.stringify([token, '', 0]), null, 'generic']]]),
+    });
+    const rpcResponse = await this.client.fetch(rpcUrl, {
+      method: 'POST',
+      headers: {
+        Referer: 'https://www.blogger.com/',
+        Accept: '*/*',
+        'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+        'X-Same-Domain': '1',
+      },
+      body: rpcBody.toString(),
+    });
+    if (!rpcResponse.ok) return [];
+    return this.extractVideoUrls(await rpcResponse.text(), cheerio.load('')).map(sourceFromUrl);
+  }
+
   private decodeAnimeItoScripts(html: string): string[] {
     const decoded: string[] = [];
     const functionMatch = html.match(/function\s+(_[A-Za-z0-9]+)\([^)]*\)\{/);
@@ -667,6 +710,7 @@ export class PortedAnimeParser extends AnimeParser {
     const decoded = html
       .replace(/\\\//g, '/')
       .replace(/\\u002F/gi, '/')
+      .replace(/\\u([0-9a-f]{4})/gi, (_, code: string) => String.fromCharCode(Number.parseInt(code, 16)))
       .replace(/&amp;/g, '&');
     values.push(...(decoded.match(VIDEO_URL) ?? []));
 

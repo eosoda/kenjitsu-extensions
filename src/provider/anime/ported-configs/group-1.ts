@@ -9,6 +9,7 @@ export const portedAnimeGroup1: readonly PortedAnimeConfig[] = [
     family: 'html',
     searchPaths: [query => `/pesquisar/${encodeURIComponent(query.trim().toLowerCase()).replace(/%20/g, '-')}/1`],
     searchSelectors: ['article.cardUltimosEps > a'],
+    episodeSelectors: ['div.div_video_list > a'],
   },
   { id: 'animeito', name: 'Animeito', baseUrl: 'https://animesonline.io', family: 'animestream', sourceExtractor: 'animeito' },
   { id: 'animeplay', name: 'Anime Play', baseUrl: 'https://animeplay.cloud', family: 'dooplay' },
