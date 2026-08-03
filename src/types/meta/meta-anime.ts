@@ -96,6 +96,9 @@ export interface MediaSchedule extends BaseAnimeSchedule {
 }
 
 export interface AiringSchedule extends BaseAnimeSchedule {
+  episode: number | null;
+  airingAt: number | null;
+  timeUntilAiring: number | null;
   popularity: number;
   score: number;
   genres: string[];

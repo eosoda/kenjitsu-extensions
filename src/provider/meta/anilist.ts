@@ -1905,6 +1905,9 @@ export class Anilist extends BaseAnimeMeta {
 
       const result = await response.json();
       const res = result.data.Page.airingSchedules.map((item: any) => ({
+        episode: item.episode ?? null,
+        airingAt: item.airingAt ?? null,
+        timeUntilAiring: item.timeUntilAiring ?? null,
         malId: item.media.idMal,
         anilistId: item.media.id,
         bannerImage: item.media.bannerImage ?? null,

@@ -548,6 +548,9 @@ export const airingSchedule = `query Page($page: Int, $perPage: Int, $notYetAire
 export const fetchAiringByDate = `query Page($page: Int, $perPage: Int, $airingAtLesser: Int, $airingAtGreater: Int) {
   Page(page: $page, perPage: $perPage) {
     airingSchedules(airingAt_lesser: $airingAtLesser, airingAt_greater: $airingAtGreater) {
+      episode
+      airingAt
+      timeUntilAiring
       media {
         bannerImage
         id
