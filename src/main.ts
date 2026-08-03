@@ -9,6 +9,16 @@ import { AniDB } from './provider/anime/anidb.js';
 import { AnimeHeaven } from './provider/anime/animeheaven.js';
 import { AniBD } from './provider/anime/anibd.js';
 import { Kitsu } from './provider/meta/kitsu.js';
+export {
+  AnimeExtensionRegistry,
+  animeExtensionCapabilities,
+  createAnimeExtensionRegistry,
+  type AnimeExtensionCapability,
+  type AnimeExtensionDefinition,
+  type AnimeExtensionManifest,
+  type AnimeExtensionRegistryOptions,
+} from './registry/anime.js';
+export { AnimeParser } from './models/animeparser.js';
 
 export {
   Anilist,
