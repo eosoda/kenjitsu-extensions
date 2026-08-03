@@ -13,8 +13,8 @@ describe('anime extension registry', () => {
       expect.objectContaining({ id: 'anibd', source: 'native', isNsfw: false }),
       expect.objectContaining({ id: 'animeheaven', source: 'native', isNsfw: false }),
     ]);
-    expect(manifests.filter(manifest => manifest.source === 'ported')).toHaveLength(32);
-    expect(manifests.find(manifest => manifest.id === 'hentaistube')).toEqual(
+    expect(manifests.filter(manifest => manifest.source === 'ported')).toHaveLength(25);
+    expect(manifests.find(manifest => manifest.id === 'muitohentai')).toEqual(
       expect.objectContaining({ source: 'ported', isNsfw: true, language: 'pt-BR' }),
     );
     expect(manifests.find(manifest => manifest.id === 'animeplay')).toEqual(

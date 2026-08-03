@@ -1,12 +1,32 @@
 import type { PortedAnimeConfig } from '../ported.js';
 
 export const portedAnimeGroup3: readonly PortedAnimeConfig[] = [
-  { id: 'animesroll', name: 'Animes ROLL', baseUrl: 'https://anroll.tv', family: 'dooplay' },
-  { id: 'anitube', name: 'Anitube', baseUrl: 'https://www.anitube.vip', family: 'html' },
+  {
+    id: 'animesroll',
+    name: 'Animes ROLL',
+    baseUrl: 'https://anroll.tv',
+    family: 'dooplay',
+    searchSelectors: ['div.result-item article div.thumbnail > a'],
+    episodeSelectors: ['ul.episodios > li a', 'div.eplister li'],
+  },
+  {
+    id: 'anitube',
+    name: 'Anitube',
+    baseUrl: 'https://www.anitube.vip',
+    family: 'html',
+    searchPaths: [query => `/busca.php?s=${encodeURIComponent(query)}&submit=Buscar`],
+    searchSelectors: ['div.lista_de_animes div.ani_loop_item_img > a'],
+    episodeSelectors: ['div.animepag_episodios_item > a'],
+  },
   { id: 'betteranimeio', name: 'BetterAnimeIo', baseUrl: 'https://betteranime.io', family: 'dooplay' },
-  { id: 'darkmahou', name: 'DarkMahou (Torrent)', baseUrl: 'https://darkmahou.org', family: 'animestream' },
-  { id: 'dattebayobr', name: 'Dattebayo BR', baseUrl: 'https://www.dattebayo-br.com', family: 'html' },
+  {
+    id: 'dattebayobr',
+    name: 'Dattebayo BR',
+    baseUrl: 'https://www.dattebayo-br.com',
+    family: 'html',
+    searchPaths: [query => `/busca?busca=${encodeURIComponent(query)}&page=1`],
+    searchSelectors: ['div.ultimosAnimesHomeItem'],
+    episodeSelectors: ['div.ultimosEpisodiosHomeItem'],
+  },
   { id: 'donghuanosekai', name: 'Donghua no Sekai', baseUrl: 'https://donghuanosekai.com', family: 'html' },
-  { id: 'doramogo', name: 'Doramogo', baseUrl: 'https://doramogo.com', family: 'html' },
-  { id: 'funanimetv', name: 'Fun Anime TV', baseUrl: 'https://betterclass.click', family: 'html' },
 ];
